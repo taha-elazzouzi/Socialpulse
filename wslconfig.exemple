@@ -1,0 +1,6 @@
+# À copier dans C:\Users\<votre_nom>\.wslconfig puis exécuter : wsl --shutdown
+# Limite la mémoire de Docker Desktop (WSL2) pour laisser de la place à Windows (PC 16 Go).
+[wsl2]
+memory=11GB
+processors=6
+swap=4GB

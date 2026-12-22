@@ -1,0 +1,4 @@
+# Les scripts shell doivent rester en LF (sinon ils échouent dans Docker sous Windows)
+*.sh text eol=lf
+*.yml text eol=lf
+*.sql text eol=lf

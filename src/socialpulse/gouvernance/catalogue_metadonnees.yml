@@ -1,0 +1,40 @@
+# CATALOGUE DE MÉTADONNÉES de SocialPulse (source de vérité écrite à la main).
+# Le script catalogue.py complète ces informations avec le schéma réel, le nombre de lignes
+# et la dernière mise à jour lus directement dans les tables Delta.
+#
+# classification : public | interne | confidentiel
+# contient_pii   : la table contient-elle des données personnelles (même pseudonymisées) ?
+# amont          : tables dont celle-ci dérive (sert à dessiner le LIGNAGE)
+
+finalites_rgpd:
+  - nom: "Analyse des tendances et du sentiment sur les publications publiques"
+    base_legale: "Intérêt légitime (données publiques, finalité statistique)"
+    duree_conservation: "Bronze : 30 jours ; Silver/Gold : 12 mois ; temps réel PostgreSQL : 48 h"
+    destinataires: "Équipe communication / marketing (accès lecture seule via Superset)"
+
+tables:
+  - {couche: bronze, nom: posts_batch, description: "Fichiers historiques bruts (JSON Lines)", source: "Fichiers data/historique", proprietaire: "Data engineering", classification: confidentiel, contient_pii: true, amont: [], retention: "30 jours"}
+  - {couche: bronze, nom: posts_stream, description: "Messages bruts du topic Kafka posts_raw (Bluesky ou synthétique)", source: "Kafka", proprietaire: "Data engineering", classification: confidentiel, contient_pii: true, amont: [], retention: "30 jours"}
+  - {couche: bronze, nom: cdc_campagnes, description: "Événements Debezium de la table campagnes", source: "PostgreSQL via Debezium", proprietaire: "Data engineering", classification: interne, contient_pii: false, amont: [], retention: "12 mois"}
+  - {couche: silver, nom: posts_batch, description: "Posts historiques nettoyés, dédupliqués, pseudonymisés", source: "bronze.posts_batch", proprietaire: "Data engineering", classification: interne, contient_pii: true, amont: [bronze.posts_batch], retention: "12 mois"}
+  - {couche: silver, nom: posts_speed, description: "Posts temps réel nettoyés, dédupliqués, pseudonymisés", source: "bronze.posts_stream", proprietaire: "Data engineering", classification: interne, contient_pii: true, amont: [bronze.posts_stream], retention: "12 mois"}
+  - {couche: silver, nom: quarantaine, description: "Lignes rejetées par Great Expectations avec la raison du rejet", source: "Contrôle qualité", proprietaire: "Data engineering", classification: interne, contient_pii: true, amont: [bronze.posts_batch, bronze.posts_stream], retention: "90 jours"}
+  - {couche: silver, nom: campagnes, description: "État courant des campagnes marketing suivies", source: "bronze.cdc_campagnes", proprietaire: "Marketing", classification: interne, contient_pii: false, amont: [bronze.cdc_campagnes], retention: "12 mois"}
+  - {couche: gold, nom: features_sentiment, description: "Variables d'entraînement du modèle de sentiment", source: "silver.posts_batch", proprietaire: "Data science", classification: interne, contient_pii: false, amont: [silver.posts_batch], retention: "12 mois"}
+  - {couche: gold, nom: faits_posts, description: "Table de faits des posts historiques avec sentiment prédit", source: "silver.posts_batch", proprietaire: "Data science", classification: interne, contient_pii: true, amont: [silver.posts_batch], retention: "12 mois"}
+  - {couche: gold, nom: faits_posts_speed, description: "Table de faits des posts temps réel avec sentiment prédit", source: "silver.posts_speed", proprietaire: "Data science", classification: interne, contient_pii: true, amont: [silver.posts_speed], retention: "12 mois"}
+  - {couche: gold, nom: tendances_batch, description: "Hashtags par heure et langue (historique)", source: "gold.faits_posts", proprietaire: "Data science", classification: public, contient_pii: false, amont: [gold.faits_posts], retention: "12 mois"}
+  - {couche: gold, nom: tendances_speed, description: "Hashtags par heure et langue (temps réel)", source: "gold.faits_posts_speed", proprietaire: "Data science", classification: public, contient_pii: false, amont: [gold.faits_posts_speed], retention: "12 mois"}
+  - {couche: gold, nom: tendances_unifiees, description: "Fusion batch + vitesse (couche de service)", source: "tendances_batch + tendances_speed", proprietaire: "Data science", classification: public, contient_pii: false, amont: [gold.tendances_batch, gold.tendances_speed], retention: "12 mois"}
+  - {couche: gold, nom: cube_activite, description: "Cube analytique jour x langue x sentiment x source", source: "faits_posts (+ vitesse)", proprietaire: "Data science", classification: public, contient_pii: false, amont: [gold.faits_posts, gold.faits_posts_speed], retention: "12 mois"}
+  - {couche: gold, nom: emergence, description: "Score d'émergence des hashtags", source: "tendances_unifiees", proprietaire: "Data science", classification: public, contient_pii: false, amont: [gold.tendances_unifiees, gold.volumes_unifies], retention: "12 mois"}
+  - {couche: gold, nom: sujets_lda, description: "Mots-clés des sujets découverts par LDA", source: "silver.posts_batch", proprietaire: "Data science", classification: public, contient_pii: false, amont: [silver.posts_batch], retention: "12 mois"}
+  - {couche: gold, nom: mentions_campagnes, description: "Mentions des campagnes marketing par jour", source: "tendances_unifiees + campagnes", proprietaire: "Marketing", classification: interne, contient_pii: false, amont: [gold.tendances_unifiees, silver.campagnes], retention: "12 mois"}
+  - {couche: gold, nom: qualite_donnees, description: "Résultats des contrôles Great Expectations", source: "silver_batch", proprietaire: "Data engineering", classification: interne, contient_pii: false, amont: [silver.posts_batch], retention: "12 mois"}
+
+# Colonnes sensibles : nom de colonne -> traitement appliqué
+colonnes_sensibles:
+  auteur_id: "Identifiant d'auteur (DID). Présent uniquement en Bronze. Pseudonymisé (SHA-256 salé) dès Silver."
+  texte: "Texte brut pouvant contenir e-mails, téléphones, mentions. Présent uniquement en Bronze. Masqué dès Silver."
+  auteur_hash: "Pseudonyme de l'auteur. Supprimable à la demande (droit à l'effacement)."
+  texte_nettoye: "Texte après masquage des données personnelles."

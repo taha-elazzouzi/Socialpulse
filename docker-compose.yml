@@ -1,0 +1,253 @@
+# SocialPulse - plateforme Big Data d'analyse des réseaux sociaux (architecture Lambda)
+#
+# Les services sont regroupés en PROFILS pour économiser la RAM (machine 16 Go) :
+#   core           Kafka, PostgreSQL, Debezium, producteur, couche vitesse (streaming)
+#   orchestration  MLflow + Airflow (couche batch, ML, MLOps)
+#   viz            Tableau de bord web + Superset + Grafana
+#   outils         conteneur "jobs" pour lancer un job à la main
+# Exemple : docker compose --profile core --profile orchestration up -d --build
+name: socialpulse
+
+x-env-spark: &env-spark
+  LAKEHOUSE_DIR: /data/lakehouse
+  HISTORIQUE_DIR: /data/historique
+  KAFKA_BOOTSTRAP: kafka:9092
+  PG_HOTE: postgres
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  RGPD_SEL: ${RGPD_SEL:-changez-moi-en-production}
+  SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-1500m}
+  HOME: /tmp
+  PYTHONWARNINGS: ignore
+
+services:
+  # ----------------------------------------------------------------- CORE
+  init-volumes:                                  # donne les droits d'écriture au volume du lakehouse
+    image: busybox:1.36
+    profiles: [core, orchestration, outils]
+    command: sh -c "mkdir -p /data/lakehouse && chmod -R 777 /data"
+    volumes: [lakehouse:/data]
+    restart: "no"
+
+  postgres:
+    image: postgres:16
+    profiles: [core]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=4",
+              "-c", "max_replication_slots=4", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin_pwd
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - ./sql:/sql:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d postgres"]
+      interval: 5s
+      retries: 20
+    mem_limit: 512m
+
+  kafka:
+    image: apache/kafka:3.7.0                    # mode KRaft : pas de Zookeeper
+    profiles: [core]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_RETENTION_HOURS: 168             # rétention 7 jours (utile pour un éventuel rejeu)
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
+    volumes: [kafkadata:/var/lib/kafka/data]
+    ports: ["29092:29092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      retries: 20
+    mem_limit: 1g
+
+  kafka-init:                                    # crée le topic des publications (3 partitions)
+    image: apache/kafka:3.7.0
+    profiles: [core]
+    depends_on:
+      kafka: {condition: service_healthy}
+    command: ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--create", "--if-not-exists",
+              "--topic", "posts_raw", "--partitions", "3", "--replication-factor", "1"]
+    restart: "no"
+
+  kafka-connect:                                 # Kafka Connect + Debezium (CDC PostgreSQL)
+    image: quay.io/debezium/connect:2.7
+    profiles: [core]
+    depends_on:
+      kafka: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect-socialpulse
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      HEAP_OPTS: "-Xms256M -Xmx768M"
+    ports: ["8083:8083"]
+    mem_limit: 1g
+
+  connecteur-init:                               # enregistre le connecteur Debezium une fois Connect prêt
+    image: curlimages/curl:8.8.0
+    profiles: [core]
+    depends_on: [kafka-connect]
+    entrypoint: ["/bin/sh", "/scripts/register_connector.sh"]
+    volumes: ["./scripts:/scripts:ro", "./connectors:/connectors:ro"]
+    restart: "no"
+
+  producteur:                                    # Bluesky (réel) avec repli synthétique
+    build: {context: ., dockerfile: docker/producteur/Dockerfile}
+    profiles: [core]
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      SOURCE: ${SOURCE:-auto}                    # auto | bluesky | synthetique | mixte
+      LANGUES: ${LANGUES:-fr}
+      TAUX_SYNTHETIQUE: ${TAUX_SYNTHETIQUE:-3}
+      KAFKA_BOOTSTRAP: kafka:9092
+    volumes: ["./src:/app/src:ro"]
+    restart: unless-stopped
+    mem_limit: 256m
+
+  speed-layer:                                   # COUCHE VITESSE : Spark Structured Streaming
+    build: {context: ., dockerfile: docker/spark/Dockerfile}
+    image: socialpulse-spark
+    profiles: [core]
+    user: "50000:0"
+    depends_on:
+      init-volumes: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+    command: ["python", "-m", "socialpulse.vitesse.speed_layer"]
+    environment: *env-spark
+    volumes: ["./src:/app/src:ro", "lakehouse:/data/lakehouse"]
+    restart: unless-stopped
+    mem_limit: 2500m
+
+  # -------------------------------------------------------- ORCHESTRATION
+  mlflow:
+    build: {context: ., dockerfile: docker/mlflow/Dockerfile}
+    profiles: [orchestration]
+    depends_on:
+      postgres: {condition: service_healthy, required: false}
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri postgresql+psycopg2://mlflow:mlflow_pwd@postgres:5432/mlflow
+      --artifacts-destination /mlflow/artifacts --serve-artifacts
+    volumes: [mlflowdata:/mlflow/artifacts]
+    ports: ["5000:5000"]
+    mem_limit: 768m
+
+  airflow:
+    build: {context: ., dockerfile: docker/airflow/Dockerfile}
+    profiles: [orchestration]
+    depends_on:
+      init-volumes: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy, required: false}
+    entrypoint: ["/bin/bash", "/entrypoint.sh"]
+    environment:
+      <<: *env-spark
+      HOME: /home/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_pwd@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__PARALLELISM: 2
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET:-socialpulse-secret}
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
+      PYTHONPATH: /opt/socialpulse/src
+      PYSPARK_PYTHON: /home/airflow/venv-spark/bin/python
+      JAVA_HOME: /opt/java
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./docker/airflow/entrypoint.sh:/entrypoint.sh:ro
+      - ./src:/opt/socialpulse/src:ro
+      - ./data/historique:/data/historique
+      - lakehouse:/data/lakehouse
+    ports: ["8080:8080"]
+    mem_limit: 3500m
+
+  # ----------------------------------------------------------------- VIZ
+  dashboard:                                     # tableau de bord web maison (alternative à Superset)
+    image: socialpulse-spark                     # image déjà construite : aucun build nécessaire
+    profiles: [viz]
+    user: "50000:0"
+    depends_on:
+      postgres: {condition: service_healthy, required: false}
+    command: ["python", "-m", "socialpulse.dashboard.serveur"]
+    environment:
+      PG_HOTE: postgres
+      PG_UTILISATEUR: bi_lecteur                 # rôle PostgreSQL en LECTURE SEULE
+      PG_MOT_DE_PASSE: bi_lecteur_pwd
+      PORT: 8000
+      PYTHONWARNINGS: ignore
+      HOME: /tmp
+    volumes: ["./src:/app/src:ro"]
+    ports: ["8000:8000"]
+    restart: unless-stopped
+    mem_limit: 128m
+
+  superset:
+    build: {context: ., dockerfile: docker/superset/Dockerfile}
+    profiles: [viz]
+    entrypoint: ["/bin/bash", "/entrypoint.sh"]
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-changez-moi-superset}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
+      SERVER_WORKER_AMOUNT: 1
+    volumes:
+      - ./docker/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ./docker/superset/entrypoint.sh:/entrypoint.sh:ro
+    ports: ["8088:8088"]
+    mem_limit: 1536m
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    profiles: [viz]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"          # démo : consultation sans login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    mem_limit: 384m
+
+  # --------------------------------------------------------------- OUTILS
+  jobs:                                          # docker compose run --rm jobs python -m socialpulse....
+    image: socialpulse-spark
+    build: {context: ., dockerfile: docker/spark/Dockerfile}
+    profiles: [outils]
+    user: "50000:0"
+    depends_on:
+      init-volumes: {condition: service_completed_successfully}
+    environment: *env-spark
+    volumes:
+      - ./src:/app/src:ro
+      - ./superset:/app/superset:ro
+      - ./data/historique:/data/historique
+      - lakehouse:/data/lakehouse
+    mem_limit: 3g
+
+volumes:
+  pgdata:
+  kafkadata:
+  lakehouse:
+  mlflowdata:

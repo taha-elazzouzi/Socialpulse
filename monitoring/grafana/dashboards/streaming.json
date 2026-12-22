@@ -1,0 +1,451 @@
+{
+  "uid": "socialpulse-temps-reel",
+  "title": "SocialPulse - Monitoring temps réel",
+  "tags": [
+    "socialpulse"
+  ],
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Posts traités (dernière heure)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(SUM(nb_valides),0) AS valeur FROM serving.metriques_streaming WHERE horodatage > now() - interval '1 hour'",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Taux de rejet qualité (1 h)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(100.0*SUM(nb_rejetes)/NULLIF(SUM(nb_recus),0),0) AS valeur FROM serving.metriques_streaming WHERE horodatage > now() - interval '1 hour'",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Latence moyenne Kafka -> traitement (5 min)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(AVG(latence_s),0) AS valeur FROM serving.metriques_streaming WHERE horodatage > now() - interval '5 minutes'",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Dernier micro-lot (il y a ... s)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "table",
+          "rawSql": "SELECT COALESCE(EXTRACT(EPOCH FROM (now() - MAX(horodatage))),0) AS valeur FROM serving.metriques_streaming",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Messages par micro-lot (reçus / valides / rejetés)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "time_series",
+          "rawSql": "SELECT horodatage AS time, nb_recus AS \"reçus\", nb_valides AS \"valides\", nb_rejetes AS \"rejetés\" FROM serving.metriques_streaming WHERE $__timeFilter(horodatage) ORDER BY 1",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 15
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Latence et durée de traitement (secondes)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "time_series",
+          "rawSql": "SELECT horodatage AS time, latence_s AS \"latence Kafka\", duree_traitement_s AS \"durée du lot\" FROM serving.metriques_streaming WHERE $__timeFilter(horodatage) ORDER BY 1",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 15
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Posts traités par minute",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "time_series",
+          "rawSql": "SELECT minute AS time, SUM(nb_posts) AS \"posts\" FROM serving.activite_minute WHERE $__timeFilter(minute) GROUP BY 1 ORDER BY 1",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 15
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Sentiment moyen par minute (-1 négatif, +1 positif)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "time_series",
+          "rawSql": "SELECT minute AS time, SUM(somme_score)/NULLIF(SUM(nb_posts),0) AS \"sentiment moyen\" FROM serving.activite_minute WHERE $__timeFilter(minute) GROUP BY 1 ORDER BY 1",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 15
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "barchart",
+      "title": "Top hashtags de l'heure en cours",
+      "datasource": {
+        "type": "postgres",
+        "uid": "pg-serving"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "pg-serving"
+          },
+          "format": "table",
+          "rawSql": "SELECT hashtag, SUM(nb_posts) AS posts FROM serving.tendances_temps_reel WHERE heure >= date_trunc('hour', now()) GROUP BY hashtag ORDER BY posts DESC LIMIT 12",
+          "refId": "A",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "xField": "hashtag",
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  }
+}

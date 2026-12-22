@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocialPulse — Tableau de bord</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --fond: #f4f6fa; --carte: #ffffff; --texte: #1c2433; --discret: #6b7588; --bordure: #e3e8f0;
+    --accent: #3b82f6; --positif: #2e9e6b; --neutre: #8a94a6; --negatif: #d9534f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --fond: #0f141c; --carte: #19202c; --texte: #e8edf6; --discret: #93a0b5; --bordure: #2a3344; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fond); color: var(--texte); }
+  header { padding: 20px 28px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  .sous-titre { color: var(--discret); font-size: .9rem; }
+  main { padding: 0 28px 40px; max-width: 1500px; margin: 0 auto; }
+  h2 { font-size: 1.05rem; margin: 28px 0 12px; color: var(--discret); text-transform: uppercase; letter-spacing: .05em; }
+  .grille { display: grid; gap: 16px; }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .deux { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .carte { background: var(--carte); border: 1px solid var(--bordure); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+  .carte h3 { margin: 0 0 10px; font-size: .95rem; }
+  .kpi .valeur { font-size: 2rem; font-weight: 700; margin-top: 6px; }
+  .kpi .etiquette { color: var(--discret); font-size: .85rem; }
+  .graphique { position: relative; height: 280px; }
+  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--bordure); }
+  th { color: var(--discret); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; background: var(--bordure); }
+  .badge.oui { background: #fde8e7; color: #b3352f; }
+  .vide { color: var(--discret); font-style: italic; padding: 24px 0; text-align: center; }
+  .note { color: var(--discret); font-size: .82rem; margin-top: 8px; }
+  .defile { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>SocialPulse</h1>
+    <div class="sous-titre">Tendances, sentiments et sujets émergents sur les réseaux sociaux — architecture Lambda</div>
+  </div>
+  <div class="sous-titre">Mis à jour : <span id="maj">…</span> (rafraîchi toutes les 30 s)</div>
+</header>
+<main>
+  <h2>Vue d'ensemble</h2>
+  <div class="grille kpis">
+    <div class="carte kpi"><div class="etiquette">Posts analysés</div><div class="valeur" id="k-total">–</div></div>
+    <div class="carte kpi"><div class="etiquette">Auteurs distincts (pseudonymisés)</div><div class="valeur" id="k-auteurs">–</div></div>
+    <div class="carte kpi"><div class="etiquette">Sentiment moyen (−1 à +1)</div><div class="valeur" id="k-sentiment">–</div></div>
+    <div class="carte kpi"><div class="etiquette">Sujets émergents</div><div class="valeur" id="k-emergents">–</div></div>
+    <div class="carte kpi"><div class="etiquette">Taux de rejet qualité (batch)</div><div class="valeur" id="k-rejet">–</div></div>
+  </div>
+
+  <div class="grille deux" style="margin-top:16px">
+    <div class="carte"><h3>Volume de posts par jour</h3><div class="graphique"><canvas id="g-volume"></canvas></div></div>
+    <div class="carte"><h3>Répartition du sentiment</h3><div class="graphique"><canvas id="g-sentiment"></canvas></div></div>
+    <div class="carte"><h3>Sentiment par jour</h3><div class="graphique"><canvas id="g-sentiment-jour"></canvas></div></div>
+    <div class="carte"><h3>Top 10 des hashtags</h3><div class="graphique"><canvas id="g-hashtags"></canvas></div></div>
+  </div>
+
+  <h2>Sujets émergents et thèmes</h2>
+  <div class="grille deux">
+    <div class="carte"><h3>Hashtags émergents (part de voix récente / référence)</h3>
+      <div class="defile"><table id="t-emergents"></table></div>
+      <div class="note">Émergent = part de voix des 3 dernières heures au moins 2 fois supérieure à celle des 7 jours précédents.</div></div>
+    <div class="carte"><h3>Sujets découverts par LDA</h3>
+      <div class="defile"><table id="t-sujets"></table></div></div>
+    <div class="carte"><h3>Volume de posts par sujet</h3><div class="graphique"><canvas id="g-sujets"></canvas></div></div>
+  </div>
+
+  <h2>Temps réel (couche vitesse)</h2>
+  <div class="grille deux">
+    <div class="carte"><h3>Posts traités par minute (dernière heure)</h3><div class="graphique"><canvas id="g-debit"></canvas></div></div>
+    <div class="carte"><h3>Hashtags de l'heure en cours</h3><div class="graphique"><canvas id="g-heure"></canvas></div></div>
+  </div>
+
+  <h2>Qualité des données et cohérence Lambda</h2>
+  <div class="grille deux">
+    <div class="carte"><h3>Lignes rejetées par règle Great Expectations</h3><div class="graphique"><canvas id="g-qualite"></canvas></div></div>
+    <div class="carte"><h3>Réconciliation batch + vitesse</h3><div id="reconciliation" class="vide">…</div></div>
+  </div>
+
+  <h2>Campagnes marketing (CDC Debezium) et gouvernance</h2>
+  <div class="grille deux">
+    <div class="carte"><h3>Mentions des campagnes suivies</h3><div class="defile"><table id="t-campagnes"></table></div></div>
+    <div class="carte"><h3>Catalogue de données</h3><div class="defile"><table id="t-catalogue"></table></div></div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const COULEURS = { positif: '#2e9e6b', neutre: '#8a94a6', negatif: '#d9534f' };
+const PALETTE = ['#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#64748b'];
+const nombre = (n) => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('fr-FR');
+const decimal = (n, d = 3) => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
+
+Chart.defaults.color = getComputedStyle(document.body).getPropertyValue('--discret').trim();
+Chart.defaults.borderColor = getComputedStyle(document.body).getPropertyValue('--bordure').trim();
+Chart.defaults.maintainAspectRatio = false;
+
+const graphiques = {};
+async function api(nom) {
+  try { const r = await fetch('/api/' + nom); return await r.json(); } catch (e) { return []; }
+}
+
+// Crée le graphique la première fois, puis le met à jour (pas de clignotement)
+function dessiner(id, type, labels, datasets, options = {}) {
+  const cible = $(id).parentElement;
+  const vide = labels.length === 0;
+  $(id).style.display = vide ? 'none' : 'block';
+  let msg = cible.querySelector('.vide');
+  if (vide) {
+    if (!msg) { msg = document.createElement('div'); msg.className = 'vide'; msg.textContent = 'Pas encore de données'; cible.appendChild(msg); }
+    return;
+  }
+  if (msg) msg.remove();
+  if (graphiques[id]) {
+    graphiques[id].data.labels = labels; graphiques[id].data.datasets = datasets; graphiques[id].update();
+  } else {
+    graphiques[id] = new Chart($(id), { type, data: { labels, datasets }, options });
+  }
+}
+
+function tableau(id, colonnes, lignes) {
+  const t = $(id);
+  if (!lignes.length) { t.innerHTML = '<tr><td class="vide">Pas encore de données</td></tr>'; return; }
+  t.innerHTML = '';
+  const tete = t.createTHead().insertRow();
+  colonnes.forEach(([cle, titre, fmt, num]) => { const th = document.createElement('th'); th.textContent = titre; if (num) th.className = 'num'; tete.appendChild(th); });
+  const corps = t.createTBody();
+  lignes.forEach((l) => {
+    const tr = corps.insertRow();
+    colonnes.forEach(([cle, titre, fmt, num]) => {
+      const td = tr.insertCell(); if (num) td.className = 'num';
+      const v = fmt ? fmt(l[cle], l) : l[cle]; td.textContent = (v === null || v === undefined) ? '–' : v;
+    });
+  });
+}
+
+async function rafraichir() {
+  const [kpis, volume, sentiment, sentJour, hashtags, emergents, sujets, sujetsVol, debit, heure, qualite, reco, campagnes, catalogue] =
+    await Promise.all(['kpis', 'volume_jour', 'sentiment', 'sentiment_jour', 'top_hashtags', 'emergents', 'sujets', 'sujets_volume',
+                       'debit', 'hashtags_heure', 'qualite', 'reconciliation', 'campagnes', 'catalogue'].map(api));
+
+  const k = kpis[0] || {};
+  $('k-total').textContent = nombre(k.total_posts);
+  $('k-auteurs').textContent = nombre(k.nb_auteurs);
+  $('k-sentiment').textContent = decimal(k.sentiment_moyen);
+  $('k-emergents').textContent = nombre(k.nb_emergents);
+  $('k-rejet').textContent = (k.taux_rejet === null || k.taux_rejet === undefined) ? '–' : decimal(k.taux_rejet, 2) + ' %';
+
+  dessiner('g-volume', 'line', volume.map(r => r.jour),
+    [{ label: 'Posts', data: volume.map(r => r.nb_posts), borderColor: PALETTE[0], backgroundColor: PALETTE[0] + '33', fill: true, tension: .3 }],
+    { plugins: { legend: { display: false } } });
+
+  dessiner('g-sentiment', 'doughnut', sentiment.map(r => r.sentiment),
+    [{ data: sentiment.map(r => r.nb_posts), backgroundColor: sentiment.map(r => COULEURS[r.sentiment] || '#999') }],
+    { plugins: { legend: { position: 'bottom' } } });
+
+  const jours = [...new Set(sentJour.map(r => r.jour))];
+  dessiner('g-sentiment-jour', 'bar', jours,
+    ['positif', 'neutre', 'negatif'].map(s => ({
+      label: s, backgroundColor: COULEURS[s],
+      data: jours.map(j => (sentJour.find(r => r.jour === j && r.sentiment === s) || {}).nb_posts || 0) })),
+    { scales: { x: { stacked: true }, y: { stacked: true } }, plugins: { legend: { position: 'bottom' } } });
+
+  dessiner('g-hashtags', 'bar', hashtags.map(r => '#' + r.hashtag),
+    [{ data: hashtags.map(r => r.nb_posts), backgroundColor: PALETTE[0] }],
+    { indexAxis: 'y', plugins: { legend: { display: false } } });
+
+  tableau('t-emergents', [['hashtag', 'Hashtag', v => '#' + v], ['nb_recent', 'Posts récents', nombre, 1],
+    ['nb_reference', 'Posts référence', nombre, 1], ['taux_croissance', 'Croissance', v => '+' + decimal(v * 100, 0) + ' %', 1],
+    ['score_emergence', 'Score', v => decimal(v, 1), 1], ['score_sentiment_moyen', 'Sentiment', v => decimal(v, 2), 1]], emergents);
+  tableau('t-sujets', [['libelle', 'Sujet'], ['termes', 'Mots-clés']], sujets);
+  dessiner('g-sujets', 'bar', sujetsVol.map(r => r.libelle),
+    [{ data: sujetsVol.map(r => r.nb_posts), backgroundColor: sujetsVol.map((_, i) => PALETTE[i % PALETTE.length]) }],
+    { indexAxis: 'y', plugins: { legend: { display: false } } });
+
+  dessiner('g-debit', 'line', debit.map(r => r.minute),
+    [{ label: 'Posts / minute', data: debit.map(r => r.nb_posts), borderColor: PALETTE[2], backgroundColor: PALETTE[2] + '33', fill: true, tension: .3 }],
+    { plugins: { legend: { display: false } } });
+  dessiner('g-heure', 'bar', heure.map(r => '#' + r.hashtag),
+    [{ data: heure.map(r => r.nb_posts), backgroundColor: PALETTE[1] }], { plugins: { legend: { display: false } } });
+
+  dessiner('g-qualite', 'bar', qualite.map(r => r.regle),
+    [{ data: qualite.map(r => r.nb_rejets), backgroundColor: PALETTE[3] }],
+    { indexAxis: 'y', plugins: { legend: { display: false } } });
+  const r0 = reco[0];
+  $('reconciliation').className = r0 ? '' : 'vide';
+  $('reconciliation').innerHTML = r0
+    ? '<p>Dernière heure entièrement traitée par le <b>batch</b> : <b>' + r0.coupure_batch + '</b>.</p>'
+      + '<p>Au-delà, les données viennent de la couche <b>vitesse</b>.</p>'
+      + '<p>Heures vues par les deux chemins : <b>' + nombre(r0.nb_heures_communes) + '</b> — écart relatif moyen : <b>'
+      + decimal(r0.ecart_relatif_moyen * 100, 2) + ' %</b>.</p>'
+      + '<p class="note">Contrôle du %s</p>'.replace('%s', r0.horodatage)
+    : 'Pas encore de données';
+
+  tableau('t-campagnes', [['campagne', 'Campagne'], ['hashtag', 'Hashtag', v => '#' + v], ['nb_posts', 'Mentions', nombre, 1],
+    ['sentiment', 'Sentiment', v => decimal(v, 2), 1]], campagnes);
+  tableau('t-catalogue', [['couche', 'Couche'], ['nom', 'Table'], ['classification', 'Classification'],
+    ['contient_pii', 'Données perso.', v => v ? 'oui' : 'non'], ['nb_lignes', 'Lignes', nombre, 1], ['retention', 'Conservation']], catalogue);
+
+  $('maj').textContent = new Date().toLocaleTimeString('fr-FR');
+}
+
+rafraichir();
+setInterval(rafraichir, 30000);
+</script>
+</body>
+</html>

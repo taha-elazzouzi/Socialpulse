@@ -1,0 +1,16 @@
+apiVersion: 1
+datasources:
+  - name: Serving PostgreSQL
+    uid: pg-serving
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    user: bi_lecteur            # utilisateur en lecture seule (role_lecteur_bi)
+    secureJsonData:
+      password: bi_lecteur_pwd
+    jsonData:
+      database: entrepot
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    isDefault: true
